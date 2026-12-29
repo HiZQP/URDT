@@ -90,6 +90,8 @@ _BENIGN_VIEWER_LOG_PATTERNS = (
 
 _FATAL_VIEWER_LOG_PATTERNS = (
     "Traceback (most recent call last)",
+    "Failed to resolve extension dependencies",
+    "ModuleNotFoundError:",
     "ERROR_DEVICE_LOST",
     "RuntimeError:",
     "ValueError:",

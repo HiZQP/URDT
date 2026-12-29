@@ -249,6 +249,21 @@ mkdir -p \
     "${HOST_DIR}/deploy/xorg" \
     "${HOST_DIR}/scripts"
 
+# 5b. Copy small pre-cached Kit & VS Code extensions (offline omni.hydra.pxr + zh-hans/Python plugins, skipping GB shader caches)
+for _CACHE_CAND in "${TEMPLATE_V3_DIR}/data/cache" "$(dirname "${TEMPLATE_V3_DIR}")/data/cache"; do
+    if [ -d "${_CACHE_CAND}/.local/share/ov/data/exts" ] && [ ! -d "${HOST_DIR}/data/cache/.local/share/ov/data/exts" ]; then
+        mkdir -p "${HOST_DIR}/data/cache/.local/share/ov" "${HOST_DIR}/data/cache/.cache/kit"
+        cp -a "${_CACHE_CAND}/.local/share/ov/data" "${HOST_DIR}/data/cache/.local/share/ov/" 2>/dev/null || true
+        if [ -d "${_CACHE_CAND}/.cache/kit/data/Kit" ]; then
+            cp -a "${_CACHE_CAND}/.cache/kit/data/Kit" "${HOST_DIR}/data/cache/.cache/kit/data/" 2>/dev/null || true
+        fi
+    fi
+    if [ -d "${_CACHE_CAND}/.local/share/code-server/extensions" ] && [ ! -d "${HOST_DIR}/data/cache/.local/share/code-server/extensions" ]; then
+        mkdir -p "${HOST_DIR}/data/cache/.local/share/code-server"
+        cp -a "${_CACHE_CAND}/.local/share/code-server/extensions" "${HOST_DIR}/data/cache/.local/share/code-server/" 2>/dev/null || true
+    fi
+done
+
 # 6. Copy Xorg config
 if [ -f "${XORG_SRC_CONF}" ]; then
     cp "${XORG_SRC_CONF}" "${HOST_DIR}/deploy/xorg/xorg.conf"
@@ -567,9 +582,17 @@ PY
 if [ "$(id -u)" -eq 0 ]; then
     if ! command -v git >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
         echo "[entrypoint] git missing in base image; installing minimal git package..."
-        timeout 120 bash -lc 'DEBIAN_FRONTEND=noninteractive apt-get update -qq && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*' \
+        APT_OPTS="-o Acquire::ForceIPv4=true -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=2"
+        TMP_SRC="/tmp/urdt-git-main.list"
+        if [ -s /etc/apt/sources.list ] && sed -nE '/^[[:space:]]*deb[[:space:]]/{ /[[:space:]]main([[:space:]]|$)/{ s/([[:space:]]main)([[:space:]].*)?$/\1/; p; }; }' /etc/apt/sources.list >"${TMP_SRC}" && [ -s "${TMP_SRC}" ]; then
+            APT_OPTS="${APT_OPTS} -o Dir::Etc::sourcelist=${TMP_SRC} -o Dir::Etc::sourceparts=-"
+        else
+            rm -f "${TMP_SRC}"
+        fi
+        timeout 90 bash -lc "DEBIAN_FRONTEND=noninteractive apt-get update ${APT_OPTS} -qq && apt-get install -y --no-install-recommends ${APT_OPTS} git && rm -rf /var/lib/apt/lists/*" \
             >>"${LOG_DIR}/git-install.log" 2>&1 || \
             echo "[entrypoint] WARNING: auto-install git failed (offline or apt error); see ${LOG_DIR}/git-install.log" >&2
+        rm -f "${TMP_SRC}"
     fi
     configure_git_and_vscode
     chown -R 1000:1000 /home/isaac "${V3_DIR}/data" 2>/dev/null || true

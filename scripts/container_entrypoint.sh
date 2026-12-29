@@ -19,7 +19,11 @@ elif [ -x "/isaac_env/bin/python" ]; then
 else
     PY_BIN="$(command -v python3 || command -v python)"
 fi
-SYS_PY="$(command -v python3 || echo "${PY_BIN}")"
+if [ -x "/usr/bin/python3" ]; then
+    SYS_PY="/usr/bin/python3"
+else
+    SYS_PY="$(command -v python3 || echo "${PY_BIN}")"
+fi
 
 mkdir -p \
     "${LOG_DIR}" \
@@ -124,6 +128,20 @@ if [ "${EMBEDDED_GATEWAY}" = "1" ] || [ "${EMBEDDED_GATEWAY}" = "true" ]; then
 fi
 
 if [ "$(id -u)" -eq 0 ]; then
+    if ! command -v git >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
+        echo "[entrypoint] git missing in base image; installing minimal git package..."
+        APT_OPTS="-o Acquire::ForceIPv4=true -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=2"
+        TMP_SRC="/tmp/urdt-git-main.list"
+        if [ -s /etc/apt/sources.list ] && sed -nE '/^[[:space:]]*deb[[:space:]]/{ /[[:space:]]main([[:space:]]|$)/{ s/([[:space:]]main)([[:space:]].*)?$/\1/; p; }; }' /etc/apt/sources.list >"${TMP_SRC}" && [ -s "${TMP_SRC}" ]; then
+            APT_OPTS="${APT_OPTS} -o Dir::Etc::sourcelist=${TMP_SRC} -o Dir::Etc::sourceparts=-"
+        else
+            rm -f "${TMP_SRC}"
+        fi
+        timeout 90 bash -lc "DEBIAN_FRONTEND=noninteractive apt-get update ${APT_OPTS} -qq && apt-get install -y --no-install-recommends ${APT_OPTS} git && rm -rf /var/lib/apt/lists/*" \
+            >>"${LOG_DIR}/git-install.log" 2>&1 || \
+            echo "[entrypoint] WARNING: auto-install git failed (offline or apt error); see ${LOG_DIR}/git-install.log" >&2
+        rm -f "${TMP_SRC}"
+    fi
     configure_git_and_vscode
     start_virtual_display
     export PYTHONPATH="${V3_DIR}"

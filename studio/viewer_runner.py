@@ -11,7 +11,9 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import re
 import signal
+import subprocess
 import sys
 import time
 from typing import Any
@@ -513,6 +515,103 @@ def _load_inference_policy(ckpt_path: str, device: Any) -> Any:
     return policy
 
 
+def _has_local_kit_ext(ext_prefix: str) -> bool:
+    """Return True if an Isaac/Kit extension directory matching ext_prefix exists locally."""
+    home = Path(os.environ.get("HOME") or Path.home())
+    xdg_cache = Path(os.environ.get("XDG_CACHE_HOME") or (home / ".cache"))
+    candidate_roots = [
+        xdg_cache / "kit" / "data" / "Kit" / "Isaac-Sim" / "4.5" / "exts" / "3",
+        home / ".local" / "share" / "ov" / "data" / "exts" / "v2",
+        Path("/isaac_env/lib/python3.10/site-packages/isaacsim/extscache"),
+        Path("/isaac_env/lib/python3.10/site-packages/isaacsim/exts"),
+        Path("/isaac_env/lib/python3.10/site-packages/omni/exts"),
+        Path("/isaac_env/lib/python3.10/site-packages/omni/extscore"),
+    ]
+    # Also scan versioned Kit/Isaac-Sim/*/exts/* under xdg_cache/kit/data
+    kit_data = xdg_cache / "kit" / "data" / "Kit"
+    if kit_data.is_dir():
+        try:
+            for p in kit_data.glob("*/*/exts/*"):
+                if p.is_dir() and p not in candidate_roots:
+                    candidate_roots.append(p)
+        except OSError:
+            pass
+
+    for root in candidate_roots:
+        if not root.is_dir():
+            continue
+        try:
+            for entry in root.iterdir():
+                name = entry.name
+                if name == ext_prefix or name.startswith(ext_prefix + "-"):
+                    # Verify symlink targets actually exist (avoid dangling symlinks)
+                    if entry.exists():
+                        return True
+        except OSError:
+            continue
+    return False
+
+
+def _detect_gpu_compute_cap() -> tuple[int, int] | None:
+    """Query primary GPU SM compute capability via nvidia-smi without importing torch."""
+    try:
+        out = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=2.0,
+        )
+        first = out.strip().splitlines()[0].strip()
+        parts = first.split(".")
+        if len(parts) >= 2:
+            return (int(parts[0]), int(parts[1]))
+    except Exception:
+        pass
+    return None
+
+
+def _resolve_experience_kit(base_kit: Path) -> Path:
+    """Resolve the Kit experience file so fresh deployments work with or without cached omni.hydra.pxr.
+
+    - If omni.hydra.pxr is cached locally (Volta V100 or pre-warmed cache): use base_kit offline.
+    - If missing on Turing+ / RTX GPUs (SM >= 7.5) with bundled omni.hydra.rtx: switch to built-in
+      omni.hydra.rtx offline (zero Omniverse registry download required).
+    - If missing on Volta (SM < 7.5) or unknown GPU: enable registryEnabled = true for one-time fetch.
+    """
+    if not base_kit.is_file() or _has_local_kit_ext("omni.hydra.pxr"):
+        return base_kit
+
+    text = base_kit.read_text(encoding="utf-8")
+    sm = _detect_gpu_compute_cap()
+    out_dir = Path(os.environ.get("RL_DATA_DIR") or "/tmp") / ".kit_runtime"
+    out_path = out_dir / "gui.kit"
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        out_dir = Path("/tmp/urdt_kit_runtime")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_path = out_dir / "gui.kit"
+
+    if sm is not None and sm >= (7, 5) and _has_local_kit_ext("omni.hydra.rtx"):
+        patched = re.sub(r'(?m)^\s*"omni\.hydra\.pxr"\s*=\s*\{\}\s*\r?\n?', "", text)
+        patched = re.sub(r'(?m)^renderer\.enabled\s*=.*$', 'renderer.enabled = "rtx"', patched)
+        patched = re.sub(r'(?m)^renderer\.active\s*=.*$', 'renderer.active = "rtx"', patched)
+        out_path.write_text(patched, encoding="utf-8")
+        print(
+            f"[viewer] omni.hydra.pxr not cached locally; using bundled omni.hydra.rtx on SM {sm[0]}.{sm[1]} GPU.",
+            flush=True,
+        )
+        return out_path
+
+    patched = re.sub(r'(?m)^registryEnabled\s*=\s*false\b', "registryEnabled = true", text)
+    out_path.write_text(patched, encoding="utf-8")
+    print(
+        "[viewer] omni.hydra.pxr not cached locally; enabling Kit extension registry for one-time fetch.",
+        flush=True,
+    )
+    return out_path
+
+
 def main() -> int:
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, _on_signal)
@@ -539,7 +638,7 @@ def main() -> int:
     )
 
     # 1. Boot OpenUSD Storm Isaac Kit app BEFORE importing torch/isaaclab/research
-    kit_file = Path(__file__).resolve().parent / "gui.kit"
+    kit_file = _resolve_experience_kit(Path(__file__).resolve().parent / "gui.kit")
     from isaaclab.app import AppLauncher
 
     launcher = AppLauncher(
