@@ -1037,3 +1037,85 @@ def test_robot_visual_config_roundtrip_and_rollback() -> None:
             shutil.rmtree(dst_dir, ignore_errors=True)
 
 
+def test_git_info_cli_when_research_is_subdir_of_git_root(tmp_path: Path) -> None:
+    """When .git is at the parent clone root (<repo>/.git) and get_git_info is called on
+    <repo>/research, both git_cli and pure_python must capture modified tracked files,
+    untracked new files, non-empty unified diffs, and per-file run diffs."""
+    import shutil as _shutil
+    import subprocess as _sp
+    from core.provenance import compute_run_diff, get_git_info
+
+    git_bin = _shutil.which("git")
+    if not git_bin:
+        pytest.skip("git binary not available")
+
+    repo_root = tmp_path / "URDT"
+    research_dir = repo_root / "research"
+    (research_dir / "robots").mkdir(parents=True)
+    (research_dir / "active_robot.py").write_text("ACTIVE_ROBOT = 'ref'\n", encoding="utf-8")
+
+    def _git(*args: str) -> None:
+        _sp.run([git_bin, *args], cwd=str(repo_root), check=True, capture_output=True)
+
+    _git("init", "-q")
+    _git("config", "user.name", "Test")
+    _git("config", "user.email", "test@local")
+    _git("add", ".")
+    _git("commit", "-q", "-m", "init")
+
+    # Modify tracked file and add untracked file under research/
+    (research_dir / "active_robot.py").write_text("ACTIVE_ROBOT = 'custom_bot'\n", encoding="utf-8")
+    (research_dir / "robots" / "custom_spec.py").write_text("NAME = 'custom_bot'\n", encoding="utf-8")
+
+    info_cli = get_git_info(research_dir, prefer_cli=True)
+    info_py = get_git_info(research_dir, prefer_cli=False)
+
+    assert info_cli["source"] == "git_cli"
+    assert info_py["source"] == "pure_python"
+    for info in (info_cli, info_py):
+        assert info["dirty"] is True
+        assert "research/active_robot.py" in info["changed_files"]
+        assert "research/robots/custom_spec.py" in info["added_files"]
+        assert "ACTIVE_ROBOT = 'custom_bot'" in info["diff"]
+        assert "NAME = 'custom_bot'" in info["diff"]
+
+    # Verify compute_run_diff picks up untracked file changes between two runs
+    run_a = tmp_path / "run_a"
+    run_b = tmp_path / "run_b"
+    run_a.mkdir()
+    run_b.mkdir()
+    (run_a / "git_commit.txt").write_text(f"commit: {info_cli['commit']}\nbranch: main\ndirty: true\n", encoding="utf-8")
+    (run_a / "git_diff.patch").write_text(info_cli["diff"], encoding="utf-8")
+
+    (research_dir / "robots" / "custom_spec.py").write_text("NAME = 'custom_bot_v2'\n", encoding="utf-8")
+    info_b = get_git_info(research_dir, prefer_cli=True)
+    (run_b / "git_commit.txt").write_text(f"commit: {info_b['commit']}\nbranch: main\ndirty: true\n", encoding="utf-8")
+    (run_b / "git_diff.patch").write_text(info_b["diff"], encoding="utf-8")
+
+    diff_res = compute_run_diff(run_a, run_b, repo_dir=research_dir)
+    diff_paths = [f["path"] for f in diff_res["files"]]
+    assert "research/robots/custom_spec.py" in diff_paths
+
+
+def test_visual_config_fixed_base_command_dim_matches_cartpole_course() -> None:
+    """_resolve_preview_command_sampler must pick 1D CartpoleCommandSampler for fixed-base
+    cart/pole specs (not hardcoded 6D StandCommandSampler), keeping visual_config obs_dim exact."""
+    from core.robot_spec import JointGroup, RobotSpec
+    from robot_visual_config import _resolve_preview_command_sampler
+
+    spec = RobotSpec(
+        name="ut_cartpole_preview",
+        usd_path="",
+        mjcf_path="",
+        base_body_name="rail_link",
+        fix_root_link=True,
+        joint_groups=[
+            JointGroup(name="cart", joint_names=["cart_slider"], limit=[(-2.0, 2.0)], max_vel=[8.0], max_torque=[60.0]),
+            JointGroup(name="pole", joint_names=["pole1_hinge", "pole2_hinge"], limit=[(-3.14, 3.14)] * 2, max_vel=[25.0] * 2, max_torque=[0.0, 0.0]),
+        ],
+    )
+    sampler = _resolve_preview_command_sampler("ut_cartpole_preview", spec)
+    assert sampler.dim == 1
+
+
+

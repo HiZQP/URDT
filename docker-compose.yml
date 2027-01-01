@@ -64,6 +64,9 @@ services:
     volumes:
       - .:/workspace/v3
       - ./data/cache:/home/isaac
+      # Mount host NVIDIA Xorg modules so virtual DISPLAY=:99 (VNC 3D Viewer) works out of the box
+      # and stays in sync across host NVIDIA driver updates (override RL_NVIDIA_XORG_HOST_DIR on non-Ubuntu hosts)
+      - ${RL_NVIDIA_XORG_HOST_DIR:-/usr/lib/x86_64-linux-gnu/nvidia/xorg}:/nvidia-xorg:ro
       # Optional: uncomment to mount a host code-server installation for embedded Web VS Code
       # - ${RL_CODE_SERVER_HOST_DIR:-/opt/code-server}:/opt/code-server:ro
     entrypoint: ["/bin/bash", "/workspace/v3/scripts/container_entrypoint.sh"]

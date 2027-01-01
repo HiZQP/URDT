@@ -603,12 +603,30 @@ if [ "$(id -u)" -eq 0 ]; then
             rm -f -- /tmp/.X99-lock /tmp/.X11-unix/X99 2>/dev/null || true
             MODULE_PATH="/usr/lib/xorg/modules"
             [ -d /nvidia-xorg ] && MODULE_PATH="/nvidia-xorg,${MODULE_PATH}"
-            Xorg :99 -config "${V3_DIR}/deploy/xorg/xorg.conf" \
+            XORG_CONF="${V3_DIR}/deploy/xorg/xorg.conf"
+            if ! grep -qi 'BusID' "${XORG_CONF}" && command -v nvidia-smi >/dev/null 2>&1; then
+                PCI_RAW="$(nvidia-smi --query-gpu=pci.bus_id --format=csv,noheader 2>/dev/null | head -n 1 | tr -d '[:space:]')"
+                if [ -n "${PCI_RAW}" ]; then
+                    BUS_ID="$(/usr/bin/python3 - "${PCI_RAW}" <<'PY' 2>/dev/null || true
+import re, sys
+m = re.search(r'([0-9a-fA-F]{2}):([0-9a-fA-F]{2})\.([0-9a-fA-F]+)$', sys.argv[1])
+if m:
+    print(f"PCI:{int(m.group(1), 16)}:{int(m.group(2), 16)}:{int(m.group(3), 16)}")
+PY
+)"
+                    if [ -n "${BUS_ID}" ]; then
+                        sed "/Driver[[:space:]]\+\"nvidia\"/a\    BusID \"${BUS_ID}\"" "${XORG_CONF}" >/tmp/urdt-xorg.conf 2>/dev/null && XORG_CONF="/tmp/urdt-xorg.conf"
+                    fi
+                fi
+            fi
+            Xorg :99 -config "${XORG_CONF}" \
                 -modulepath "${MODULE_PATH}" \
                 -noreset -nolisten tcp -ac -novtswitch -sharevts \
                 -logfile "${LOG_DIR}/Xorg.log" >"${LOG_DIR}/xorg-console.log" 2>&1 &
+            XORG_PID=$!
             for _ in $(seq 1 15); do
                 DISPLAY=:99 xdpyinfo >/dev/null 2>&1 && break
+                kill -0 "${XORG_PID}" 2>/dev/null || break
                 sleep 1
             done
         fi

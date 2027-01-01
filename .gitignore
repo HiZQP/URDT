@@ -41,6 +41,7 @@ venv/
 
 # Local editor / OS metadata / local env overrides
 .env
+docker-compose.override.yml
 .vscode/
 .idea/
 .DS_Store

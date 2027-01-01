@@ -485,7 +485,7 @@ main.v3Main:has(#code:not(.codeStandby)){padding-bottom:14px}
 .launchTopCard h2{font-size:15px;margin:0}
 .launchTopFields{display:flex;flex-direction:column;gap:6px;min-width:0}
 .launchTopFields label{font-size:12px;gap:3px}
-.launchTopFields select{min-height:30px;height:30px;padding:2px 8px;font-size:12.5px}
+.launchTopFields select{min-height:30px;height:30px;padding:2px 8px;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal}
 .expCardsGrid{display:flex;flex-direction:column;gap:6px;flex:1;min-height:190px;max-height:420px;overflow-y:auto;min-width:0;padding:1px}
 .expCard{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;padding:7px 10px;border-radius:8px;border:1.5px solid #dce5ec;background:#fafcfe;transition:all .14s;width:100%;min-width:0;min-height:auto;cursor:pointer}
 .expCard:hover{border-color:#7aaad8;background:#f3f9ff}
@@ -938,7 +938,7 @@ article.vcCard{margin:0!important;padding:14px 16px!important;display:flex;flex-
 .vcInput.mono,.vcSelect.mono{font-family:Consolas,"Cascadia Code",monospace;font-size:12.5px!important}
 .vcInput.vcInvalid{border-color:#c92d20!important;background:#fff4f2!important;color:#94241a!important}
 .vcCheckInline{display:inline-flex;align-items:center;gap:6px;min-height:30px;font-size:13px;font-weight:500;color:#214358;margin:0;cursor:pointer;white-space:nowrap}
-.vcCheckInline input[type=checkbox]{margin:0;width:15px;height:15px}
+.vcCheckInline input[type=checkbox]{margin:0;padding:0!important;width:15px;height:15px;min-height:15px!important;flex-shrink:0}
 .vcTriple{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .vcPair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
 

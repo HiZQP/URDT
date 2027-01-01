@@ -2535,6 +2535,8 @@ class StudioHandler(BaseHTTPRequestHandler):
             # Static Web Cockpit assets
             return self._handle_static(path)
 
+        except (BrokenPipeError, ConnectionResetError):
+            return
         except ValueError as exc:
             return self._send_error_json(str(exc), 400)
         except Exception as exc:
@@ -2622,6 +2624,8 @@ class StudioHandler(BaseHTTPRequestHandler):
 
             return self._send_error_json("Unknown POST endpoint", 404)
 
+        except (BrokenPipeError, ConnectionResetError):
+            return
         except ValueError as exc:
             return self._send_error_json(str(exc), 400)
         except Exception as exc:
@@ -2839,7 +2843,9 @@ class StudioHandler(BaseHTTPRequestHandler):
         if not isinstance(overrides, dict):
             raise ValueError("overrides must be a JSON object")
         from_run = body.get("from_run") or body.get("from") or None
-        transfer_mode = str(body.get("transfer_mode") or body.get("transfer") or ("auto" if from_run else "none"))
+        transfer_mode = str(body.get("transfer_mode") or body.get("transfer") or ("auto" if from_run else "none")).strip().lower()
+        if transfer_mode not in ("auto", "strict", "none"):
+            raise ValueError(f"transfer_mode 必须为 auto / strict / none，收到：{transfer_mode!r}")
         tag = str(body.get("tag") or "")
         meta = {
             "gui": bool(body.get("gui", False)),
@@ -2870,7 +2876,9 @@ class StudioHandler(BaseHTTPRequestHandler):
         robot = _lookup_exp_robot(exp_id, body.get("robot"))
         overrides = body.get("overrides") or {}
         from_run = body.get("from_run") or body.get("from") or None
-        transfer_mode = str(body.get("transfer_mode") or body.get("transfer") or ("auto" if from_run else "none"))
+        transfer_mode = str(body.get("transfer_mode") or body.get("transfer") or ("auto" if from_run else "none")).strip().lower()
+        if transfer_mode not in ("auto", "strict", "none"):
+            raise ValueError(f"transfer_mode 必须为 auto / strict / none，收到：{transfer_mode!r}")
         meta = {
             "gui": False,
             "eval_after": bool(body.get("eval_after", True)),
@@ -3273,6 +3281,8 @@ class StudioHandler(BaseHTTPRequestHandler):
                 if len(parts) == 2 and parts[0] and parts[1]:
                     return self._handle_delete_model(parts[0], parts[1])
             return self._send_error_json("Unknown API endpoint", 404)
+        except (BrokenPipeError, ConnectionResetError):
+            return
         except ValueError as exc:
             return self._send_error_json(str(exc), 400)
         except Exception as exc:

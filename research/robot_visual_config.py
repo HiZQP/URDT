@@ -484,14 +484,65 @@ def _read_control_section(robot_id: str, spec: Any, r_dir: Path) -> tuple[Any, d
     }
 
 
-def _dry_run_obs_schema(spec: Any, sensors: list[Any], obs_pipeline: Any, ctrl: Any, *, strict: bool = False) -> dict[str, Any]:
+def _resolve_preview_command_sampler(robot_id: str, spec: Any) -> Any:
+    """Resolve the robot's real course command sampler so visual obs dims match training/export."""
+    from tasks.commands import CartpoleCommandSampler, PlanarVel6DCommandSampler, StandCommandSampler
+
+    exp_root = RESEARCH_DIR / "experiments"
+    candidate_pkgs: list[str] = []
+    baseline_dir = exp_root / f"{robot_id}_baseline"
+    if (baseline_dir / "scene.py").is_file():
+        candidate_pkgs.append(f"{robot_id}_baseline")
+    if exp_root.is_dir():
+        for d in sorted(exp_root.iterdir()):
+            if d.is_dir() and d.name.startswith(f"{robot_id}_") and d.name not in candidate_pkgs:
+                if (d / "scene.py").is_file():
+                    candidate_pkgs.append(d.name)
+
+    for pkg_name in candidate_pkgs:
+        try:
+            scene_mod = importlib.import_module(f"experiments.{pkg_name}.scene")
+            scene_mod = importlib.reload(scene_mod)
+            fn = getattr(scene_mod, "build_command_sampler", None)
+            if callable(fn):
+                cfg_obj: Any = SimpleNamespace()
+                try:
+                    cfg_mod = importlib.import_module(f"experiments.{pkg_name}.config")
+                    for attr in vars(cfg_mod).values():
+                        if isinstance(attr, type) and hasattr(attr, "__dataclass_fields__") and getattr(attr, "robot", None) == robot_id:
+                            cfg_obj = attr()
+                            break
+                except Exception:
+                    pass
+                sampler = fn(cfg_obj, spec)
+                if sampler is not None:
+                    return sampler
+        except Exception:
+            continue
+
+    if spec.fix_root_link:
+        gnames = {str(g.name).lower() for g in (spec.joint_groups or [])}
+        if gnames & {"cart", "pole", "pendulum", "slider"}:
+            return CartpoleCommandSampler()
+        return StandCommandSampler()
+    return PlanarVel6DCommandSampler()
+
+
+def _dry_run_obs_schema(
+    spec: Any,
+    sensors: list[Any],
+    obs_pipeline: Any,
+    ctrl: Any,
+    *,
+    robot_id: str = "",
+    strict: bool = False,
+) -> dict[str, Any]:
     """Bind ObsPipeline via a 1-env mock TaskEnv to obtain exact live dims & [start:stop] slices."""
     try:
         from core.task_env import TaskEnv
-        from tasks.commands import PlanarVel6DCommandSampler, StandCommandSampler
         import torch
 
-        cmd_sampler = StandCommandSampler() if spec.fix_root_link else PlanarVel6DCommandSampler()
+        cmd_sampler = _resolve_preview_command_sampler(robot_id or str(getattr(spec, "name", "")), spec)
         env = TaskEnv(
             robot_spec=spec,
             sensors=sensors,
@@ -520,7 +571,7 @@ def _read_observations_section(
     mod = _reload_robot_module(robot_id, "observations")
     obs_p = mod.build_obs_pipeline(SimpleNamespace(), spec)
     exprs_by_name, extra_imports, _extra_defs = _extract_obs_ast_exprs(r_dir / "observations.py")
-    schema = _dry_run_obs_schema(spec, sensors, obs_p, ctrl, strict=strict)
+    schema = _dry_run_obs_schema(spec, sensors, obs_p, ctrl, robot_id=robot_id, strict=strict)
     obs_groups_meta = schema.get("obs_groups") if isinstance(schema, dict) else {}
 
     def _serialize_group(g_name: str) -> tuple[list[dict[str, Any]], bool, int]:

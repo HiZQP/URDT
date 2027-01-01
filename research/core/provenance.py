@@ -743,10 +743,10 @@ def _git_info_cli(
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
     max_patch_bytes: int = DEFAULT_MAX_PATCH_BYTES,
 ) -> dict[str, Any] | None:
-    def _run(args: list[str]) -> subprocess.CompletedProcess[str]:
+    def _run(args: list[str], *, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [git_bin, *args],
-            cwd=str(repo_dir),
+            cwd=str(cwd or repo_dir),
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -759,14 +759,17 @@ def _git_info_cli(
         return None
     repo_root = Path(top.stdout.strip())
 
-    head = _run(["rev-parse", "HEAD"])
+    # Always run subsequent git queries from repo_root so diff pathspecs and
+    # ls-files untracked paths stay repo-root-relative even when repo_dir is a
+    # subdirectory (e.g. <clone_root>/research inside a standard GitHub clone).
+    head = _run(["rev-parse", "HEAD"], cwd=repo_root)
     commit_sha = head.stdout.strip().lower() if head.returncode == 0 else ""
 
-    br = _run(["symbolic-ref", "--short", "HEAD"])
+    br = _run(["symbolic-ref", "--short", "HEAD"], cwd=repo_root)
     if br.returncode == 0:
         branch = br.stdout.strip()
     else:
-        br2 = _run(["rev-parse", "--abbrev-ref", "HEAD"])
+        br2 = _run(["rev-parse", "--abbrev-ref", "HEAD"], cwd=repo_root)
         branch = br2.stdout.strip() if br2.returncode == 0 else ""
 
     changed_files: list[str] = []
@@ -777,7 +780,7 @@ def _git_info_cli(
     truncated = False
 
     if commit_sha:
-        ns = _run(["diff", "--no-renames", "--name-status", "HEAD"])
+        ns = _run(["diff", "--no-renames", "--name-status", "HEAD"], cwd=repo_root)
         tracked_diff_paths: list[str] = []
         for line in ns.stdout.splitlines():
             if not line.strip():
@@ -800,7 +803,7 @@ def _git_info_cli(
             if truncated:
                 break
             batch = tracked_diff_paths[i:i + 200]
-            diff_res = _run(["diff", "--no-renames", "HEAD", "--", *batch])
+            diff_res = _run(["diff", "--no-renames", "HEAD", "--", *batch], cwd=repo_root)
             if diff_res.returncode == 0 and diff_res.stdout:
                 out = diff_res.stdout
                 out_len = len(out.encode("utf-8", errors="replace"))
@@ -812,8 +815,8 @@ def _git_info_cli(
                     patch_chunks.append(out)
                     patch_bytes += out_len
 
-    # Untracked non-ignored files
-    untracked = _run(["ls-files", "--others", "--exclude-standard"])
+    # Untracked non-ignored files (paths relative to repo_root)
+    untracked = _run(["ls-files", "--others", "--exclude-standard"], cwd=repo_root)
     if untracked.returncode == 0:
         for rel in sorted(x.strip() for x in untracked.stdout.splitlines() if x.strip()):
             p = repo_root / rel

@@ -60,7 +60,9 @@ docker compose logs -f studio
 - **健康检查**：`http://<server-ip>:18092/api/health`
 - **常用管理命令**：`docker compose stop` / `docker compose restart` / `docker compose down`
 
-> **嵌入式 VS Code 说明**：若你的镜像内未预装 `code-server`，可在 `docker-compose.yml` 取消注释 `RL_CODE_SERVER_HOST_DIR` 挂载宿主机 `code-server`；未挂载时 Web 驾驶舱（含**可视化配置**面板）仍完整可用。
+> **嵌入式 VS Code 与 VNC 3D 视图说明**：
+> - `docker-compose.yml` 默认将宿主机 `/usr/lib/x86_64-linux-gnu/nvidia/xorg` 只读挂载到容器 `/nvidia-xorg`（与宿主机驱动版本自动同步，非 Ubuntu 发行版可在 `.env` 中修改 `RL_NVIDIA_XORG_HOST_DIR`）；启动时自动探测 GPU PCI `BusID` 拉起虚拟 `Xorg :99` + noVNC。
+> - 若你的镜像内未预装 `code-server`，可在 `docker-compose.yml`（或本地 `docker-compose.override.yml`）挂载宿主机 `code-server` 到 `/opt/code-server:ro`；未挂载时 Web 驾驶舱（含**可视化配置**面板）仍完整可用。
 
 ---
 

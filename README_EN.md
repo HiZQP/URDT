@@ -42,6 +42,10 @@ docker compose ps
 
 Open `http://<server-ip>:18092/` (health endpoint: `/api/health`). Manage with `docker compose logs -f studio`, `docker compose restart`, and `docker compose down`.
 
+> **VNC 3D Viewer & Embedded VS Code Notes**:
+> - `docker-compose.yml` mounts `${RL_NVIDIA_XORG_HOST_DIR:-/usr/lib/x86_64-linux-gnu/nvidia/xorg}:/nvidia-xorg:ro` by default so virtual `Xorg :99` + noVNC stays automatically aligned with the host NVIDIA driver (override `RL_NVIDIA_XORG_HOST_DIR` in `.env` on non-Ubuntu distros).
+> - If your base image does not include `code-server`, uncomment `RL_CODE_SERVER_HOST_DIR` (or add a local `docker-compose.override.yml`) to mount it at `/opt/code-server:ro`.
+
 ---
 
 ### Option 2: Docker Compose CPU / Mock Preview (Zero GPU Required)
